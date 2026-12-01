@@ -305,6 +305,20 @@ Forward HTTP request through the configured proxy.
 }
 ```
 
+`geo` is an optional two-letter country code (e.g. `"us"`). It is applied
+as Bright Data's `-country-<cc>` username suffix on both the base proxy URL
+and the sticky-session rotation URL. Omit it to use the provider default.
+
+Upstream responses of any status are returned with HTTP 200, `success: true`,
+and the real upstream code in `status_code`. Failures inside sweatpants
+return a non-2xx HTTP status with `success: false` and an `error` message:
+
+| HTTP status | Meaning |
+|-------------|---------|
+| `400` | Invalid request (e.g. malformed `geo`) |
+| `503` | Proxy not configured (`SWEATPANTS_PROXY_URL` unset) |
+| `502` | Proxy/transport failure or other internal error |
+
 ## Uploads
 
 For headless-compute pipelines where the client doesn't want to keep the
