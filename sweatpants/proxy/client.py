@@ -1,6 +1,8 @@
 """HTTP client with rotating proxy support."""
 
+import re
 from typing import Any, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -21,17 +23,60 @@ BROWSER_HEADERS = {
 }
 
 
-def build_proxy_url(session_id: Optional[str] = None) -> str:
-    """Build proxy URL, optionally with session for sticky IP.
+_GEO_PATTERN = re.compile(r"^[a-z]{2}$")
+
+
+def normalize_geo(geo: Optional[str]) -> Optional[str]:
+    """Normalize a country code for proxy geo-targeting.
+
+    Returns the lowercased two-letter code, or None when geo is empty.
+
+    Raises:
+        ValueError: If geo is not a two-letter country code.
+    """
+    if geo is None:
+        return None
+    code = geo.strip().lower()
+    if not code:
+        return None
+    if not _GEO_PATTERN.match(code):
+        raise ValueError(f"Invalid geo country code: {geo!r}")
+    return code
+
+
+def apply_geo_to_proxy_url(proxy_url: str, geo: Optional[str]) -> str:
+    """Append Bright Data's ``-country-<cc>`` suffix to the proxy username."""
+    code = normalize_geo(geo)
+    if code is None:
+        return proxy_url
+
+    parts = urlsplit(proxy_url)
+    if "@" not in parts.netloc:
+        raise ValueError("Proxy URL has no username; cannot apply geo targeting.")
+
+    userinfo, host = parts.netloc.rsplit("@", 1)
+    username, sep, password = userinfo.partition(":")
+    if not username:
+        raise ValueError("Proxy URL has no username; cannot apply geo targeting.")
+
+    netloc = f"{username}-country-{code}{sep}{password}@{host}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def build_proxy_url(session_id: Optional[str] = None, geo: Optional[str] = None) -> str:
+    """Build proxy URL, optionally with session for sticky IP and geo targeting.
 
     Args:
         session_id: Session identifier for sticky IP. None = new IP each request.
+        geo: Optional two-letter country code (Bright Data ``-country-<cc>``
+            username suffix). None = provider default.
 
     Returns:
         Proxy URL for use with HTTP clients.
 
     Raises:
         RuntimeError: If proxy URL not configured.
+        ValueError: If geo is not a valid two-letter country code.
     """
     settings = get_settings()
 
@@ -40,10 +85,12 @@ def build_proxy_url(session_id: Optional[str] = None) -> str:
 
     # If rotation URL provided and session requested, use rotation format
     if session_id and settings.proxy_rotation_url:
-        return settings.proxy_rotation_url.replace("{session}", session_id)
+        url = settings.proxy_rotation_url.replace("{session}", session_id)
+    else:
+        # Otherwise use base URL (new IP each request for most providers)
+        url = settings.proxy_url
 
-    # Otherwise return base URL (new IP each request for most providers)
-    return settings.proxy_url
+    return apply_geo_to_proxy_url(url, geo)
 
 
 def get_proxy_url() -> str:
@@ -62,6 +109,7 @@ async def proxied_request(
     timeout: Optional[float] = None,
     browser_mode: bool = False,
     session_id: Optional[str] = None,
+    geo: Optional[str] = None,
 ) -> httpx.Response:
     """Make HTTP request through rotating proxy.
 
@@ -75,11 +123,12 @@ async def proxied_request(
         timeout: Request timeout
         browser_mode: Add realistic browser headers
         session_id: Sticky session ID (None = new IP each request)
+        geo: Optional two-letter country code for geo-targeted egress
 
     Returns:
         httpx.Response
     """
-    proxy_url = build_proxy_url(session_id=session_id)
+    proxy_url = build_proxy_url(session_id=session_id, geo=geo)
 
     request_headers = headers.copy() if headers else {}
     if browser_mode:

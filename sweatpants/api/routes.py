@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from sweatpants.api.auth import get_auth_principal, require_scope
@@ -303,10 +304,18 @@ async def get_results(job_id: str, limit: int = 1000) -> dict:
 
 
 @router.post("/proxy-fetch", response_model=ProxyFetchResponse, dependencies=[Depends(require_scope("proxy:fetch"))])
-async def proxy_fetch(request: ProxyFetchRequest) -> ProxyFetchResponse:
+async def proxy_fetch(request: ProxyFetchRequest):
     """Forward HTTP request through Bright Data proxy.
 
     Used by WordPress to proxy requests through the VPS.
+
+    Upstream responses (any status) are returned with HTTP 200 and the real
+    upstream code in ``status_code``. Failures inside sweatpants return a
+    non-2xx HTTP status so callers can tell them apart:
+
+    - 400: invalid request (e.g. bad ``geo`` code)
+    - 503: proxy not configured
+    - 502: proxy/upstream transport failure or other internal error
     """
     try:
         response = await proxied_request(
@@ -325,11 +334,18 @@ async def proxy_fetch(request: ProxyFetchRequest) -> ProxyFetchResponse:
             status_code=response.status_code,
             headers=dict(response.headers),
         )
+    except ValueError as e:
+        return _proxy_fetch_error(400, e)
+    except RuntimeError as e:
+        return _proxy_fetch_error(503, e)
     except Exception as e:
-        return ProxyFetchResponse(
-            success=False,
-            error=str(e),
-        )
+        return _proxy_fetch_error(502, e)
+
+
+def _proxy_fetch_error(http_status: int, error: Exception) -> JSONResponse:
+    """Build a non-2xx proxy-fetch failure response."""
+    body = ProxyFetchResponse(success=False, error=str(error) or type(error).__name__)
+    return JSONResponse(status_code=http_status, content=body.model_dump())
 
 
 @router.post("/callbacks", dependencies=[Depends(require_scope("callbacks:admin"))])

@@ -132,3 +132,33 @@ class TestProxiedRequest:
             call_kwargs = mock_client.call_args.kwargs
             proxy_url = call_kwargs["proxy"]
             assert "session-sticky" in proxy_url
+
+
+class TestGeoTargeting:
+    """Tests for Bright Data -country-<cc> geo targeting."""
+
+    def test_geo_none_leaves_base_url_unchanged(self):
+        assert build_proxy_url(geo=None) == "http://user:pass@proxy.test.com:12345"
+
+    def test_geo_applied_to_base_url(self):
+        assert build_proxy_url(geo="US") == "http://user-country-us:pass@proxy.test.com:12345"
+
+    def test_geo_applied_to_rotation_url(self):
+        url = build_proxy_url(session_id="abc", geo="gb")
+        assert url == "http://user-session-abc-country-gb:pass@proxy.test.com:12345"
+
+    def test_invalid_geo_raises(self):
+        with pytest.raises(ValueError, match="Invalid geo"):
+            build_proxy_url(geo="usa")
+
+    @pytest.mark.asyncio
+    async def test_proxied_request_forwards_geo(self):
+        with patch("sweatpants.proxy.client.httpx.AsyncClient") as mock_client:
+            mock_instance = AsyncMock()
+            mock_instance.__aenter__.return_value = mock_instance
+            mock_instance.__aexit__.return_value = None
+            mock_client.return_value = mock_instance
+
+            await proxied_request("GET", "https://example.com", geo="us")
+
+            assert "user-country-us:pass@" in mock_client.call_args.kwargs["proxy"]
