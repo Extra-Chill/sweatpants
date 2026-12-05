@@ -131,6 +131,16 @@ class Module(ABC):
             log=self.log,
         )
 
+    @classmethod
+    def validate_inputs(cls, inputs: dict[str, Any]) -> None:
+        """Optionally reject invalid inputs before a job is created.
+
+        Called by the synchronous ``POST /modules/{id}/run`` route. Raise
+        ``ValueError`` with a clear message to return HTTP 400. The default
+        accepts everything (manifest ``required`` checks still apply).
+        """
+        return None
+
     @abstractmethod
     async def run(
         self,

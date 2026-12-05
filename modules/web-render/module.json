@@ -1,0 +1,15 @@
+{
+  "id": "web-render",
+  "name": "Web Render",
+  "version": "0.1.0",
+  "description": "Fetch (plain HTTP with desktop Chrome headers) or render (headless Chromium) a public http/https URL from this host's IP. SSRF-guarded, rate limited per host and concurrency capped. Intended to be called synchronously via POST /modules/web-render/run with a run:web-render token.",
+  "entrypoint": "main.py",
+  "inputs": [
+    {"id": "url", "type": "text", "required": true, "description": "Public http/https URL on port 80/443. Private, loopback, link-local, CGNAT, multicast and reserved destinations are rejected."},
+    {"id": "mode", "type": "text", "required": false, "default": "fetch", "description": "fetch (plain HTTP, follows redirects) or browser (Playwright Chromium; waits for load, network idle and challenge pages to settle)."},
+    {"id": "timeout", "type": "number", "required": false, "default": 30, "description": "Seconds, default 30, max 90 (larger values are clamped). Includes time queued for rate/concurrency limits."},
+    {"id": "profile_key", "type": "text", "required": false, "description": "Browser mode only: persistent profile name, sanitized to [a-z0-9.-], so challenge cookies persist between runs."}
+  ],
+  "settings": [],
+  "capabilities": ["browser"]
+}

@@ -150,6 +150,49 @@ class JobScheduler:
 
         return job_id
 
+    async def run_job_sync(
+        self,
+        module_id: str,
+        inputs: dict[str, Any],
+        settings: Optional[dict[str, Any]] = None,
+        timeout: float = 60.0,
+    ) -> dict[str, Any]:
+        """Start a job and wait (bounded by ``timeout`` seconds) for it to finish.
+
+        Returns ``{"id", "status", "results", "error"}`` where ``status`` is
+        the terminal job status (``completed``/``failed``/``stopped``) or
+        ``timeout`` when the job did not finish in time. Timed-out jobs are
+        stopped before returning.
+
+        Raises:
+            ValueError: if the module is not installed.
+        """
+        job_id = await self.start_job(module_id=module_id, inputs=inputs, settings=settings)
+        task = self._running_jobs.get(job_id)
+        timed_out = False
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+            except asyncio.TimeoutError:
+                timed_out = True
+                await self.stop_job(job_id)
+
+        job = await self.state.get_job(job_id) or {}
+        results = [row["data"] for row in await self.state.get_results(job_id)]
+        if timed_out:
+            return {
+                "id": job_id,
+                "status": "timeout",
+                "results": results,
+                "error": f"Job exceeded max_duration of {timeout:g}s and was stopped",
+            }
+        return {
+            "id": job_id,
+            "status": job.get("status", "failed"),
+            "results": results,
+            "error": job.get("error"),
+        }
+
     async def resume_job(
         self,
         job_id: str,

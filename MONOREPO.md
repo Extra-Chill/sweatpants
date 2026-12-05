@@ -13,7 +13,8 @@ Private modules remain in sweatpants-modules-private; no private code belongs he
 module with a `tests/` directory. Each module gets an isolated job, dependencies,
 and the SDK installed from this checkout. Audio transcription is explicitly
 excluded because torch/whisper/pyannote are too heavy for hosted CI. No tests or
-passing status are fabricated for it. Currently font-builder has module tests.
+passing status are fabricated for it. Currently font-builder and web-render have
+module tests.
 The pure Bash changed-module detector tests also run in CI.
 
 ## Release and deployment
@@ -63,7 +64,10 @@ No automatic uninstall is performed, including private modules. Neither the old
 plain source copy, `.env`, `/var/lib/sweatpants`, unit bind nor `venv-py312.bak` is
 modified or removed. Normal service/API operations naturally update service data.
 Existing module dependency installation requires the service user to have write
-access to its venv, as with today's install API.
+access to its venv, as with today's install API. When web-render is selected, or
+Playwright Chromium is missing from `/opt/sweatpants/.cache/ms-playwright`, the
+script runs `playwright install-deps chromium` as root and then
+`playwright install chromium` as the sweatpants user (`HOME=/opt/sweatpants`).
 
 ## Operator checklist (also include in PR body)
 
