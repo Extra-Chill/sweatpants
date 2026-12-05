@@ -41,6 +41,10 @@ def main():
         present = {module['id'] for module in request('GET', '/modules')['modules']}
         if not set(ids) <= present:
             raise RuntimeError('Deployed module missing after reload')
+        for module_id in ids:
+            # Same per-module endpoint that run:<id> callers use as a health check.
+            if request('GET', f'/modules/{module_id}').get('id') != module_id:
+                raise RuntimeError('Deployed module detail mismatch')
         print(f'Engine healthy; verified {len(ids)} deployed modules')
 
 

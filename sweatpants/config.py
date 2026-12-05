@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     proxy_url: str = ""  # Full URL: http://user:pass@host:port
     proxy_rotation_url: str = ""  # URL pattern for sticky sessions: http://user-session-{session}:pass@host:port
 
+    # Upper bound (seconds) for POST /modules/{id}/run synchronous waits.
+    # Callers may request less via `max_duration`, never more.
+    sync_run_max_duration: int = 120
+    sync_run_default_duration: int = 60
+
     browser_pool_size: int = 3
     browser_restart_hours: int = 4
 

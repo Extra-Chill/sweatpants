@@ -1,0 +1,5 @@
+# Both are already core sweatpants dependencies; listed so the module's needs
+# are explicit. The Chromium binary itself is installed by
+# deploy/scripts/deploy.sh (`playwright install chromium`).
+playwright>=1.41.0
+httpx>=0.26.0

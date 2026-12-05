@@ -42,6 +42,15 @@ git -C "$src" checkout -q --detach "$sha"
 git -C "$src" archive "$sha" | tar -x -C "$build"
 chown -R sweatpants: "$build"
 runuser -u sweatpants -- /opt/sweatpants/venv/bin/python -m pip install --no-cache-dir "$build"
+# web-render (browser mode) needs Playwright's Chromium for the service user.
+# Idempotent: runs when web-render is selected or Chromium is missing from the
+# service user's cache; `playwright install` itself is a no-op when current.
+pw_cache=/opt/sweatpants/.cache/ms-playwright
+if grep -qx 'web-render' "$work/modules" || ! compgen -G "$pw_cache/chromium-*" >/dev/null; then
+  echo 'Ensuring Playwright Chromium and system dependencies are installed'
+  /opt/sweatpants/venv/bin/playwright install-deps chromium
+  runuser -u sweatpants -- env HOME=/opt/sweatpants /opt/sweatpants/venv/bin/playwright install chromium
+fi
 systemctl restart sweatpants
 # Read credentials only inside this server-side process. Never put tokens in argv,
 # environment output, response logs or runner secrets. dotenv matches engine parsing.

@@ -48,6 +48,7 @@ regardless of JSON whitespace.
 | Scope | Grants |
 |---|---|
 | `read` | `GET /status`, `GET /modules`, `GET /modules/{id}` |
+| `run:<module_id>` | `POST /modules/<module_id>/run` and `GET /modules/<module_id>` for that one module only |
 | `jobs:read` | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/logs`, `GET /jobs/{id}/results`, WS log stream |
 | `jobs:write` | `POST /jobs`, `POST /jobs/{id}/stop` |
 | `uploads:read` | `GET /uploads/{id}` |
@@ -59,6 +60,13 @@ regardless of JSON whitespace.
 
 A typical browser-side client doing audio transcription needs:
 `uploads:write jobs:write jobs:read`.
+
+`run:<module_id>` is the narrowest way to let a server-side caller use one
+module. A token with only `run:web-render` can call
+`POST /modules/web-render/run` and `GET /modules/web-render`, but gets 403 from
+every other module, `POST /jobs`, `GET /jobs*` (including other jobs' results)
+and `GET /status`. `jobs:write` keeps its existing meaning (`POST /jobs` for any
+module) and does **not** grant the synchronous run route.
 
 ### WebSocket auth
 
@@ -141,6 +149,48 @@ List installed modules.
 Get module details.
 
 **Response:** Full module manifest including inputs, settings, and capabilities.
+
+**Scope:** `read` or `run:<module_id>` (so module-scoped callers can health-check it).
+
+### POST /modules/{module_id}/run
+
+Run a module synchronously: the job starts through the normal scheduler and
+the request waits for it to finish, returning results inline.
+
+**Scope:** `run:<module_id>` (or the master token).
+
+**Request:**
+```json
+{
+  "inputs": {"url": "https://example.com/"},
+  "settings": {},
+  "max_duration": 60
+}
+```
+
+`max_duration` is in seconds (default `SWEATPANTS_SYNC_RUN_DEFAULT_DURATION`,
+60) and is capped server-side at `SWEATPANTS_SYNC_RUN_MAX_DURATION` (120).
+
+**Response:**
+```json
+{
+  "id": "job-uuid-here",
+  "status": "completed",
+  "results": [{"...": "each result the module yielded"}],
+  "error": null
+}
+```
+
+| HTTP | Meaning |
+|---|---|
+| 200 | Job finished. `status` is `completed`, `failed` (see `error`) or `stopped` |
+| 400 | Invalid inputs (manifest `required`/type checks, or the module's `validate_inputs`), or a non-positive `max_duration` |
+| 403 | Token lacks `run:<module_id>` |
+| 404 | Module not installed |
+| 504 | Job exceeded `max_duration`; it was stopped and `status` is `timeout` |
+
+Modules may implement a `validate_inputs(cls, inputs)` classmethod that raises
+`ValueError` to reject inputs with 400 before a job is created.
 
 ### POST /modules/install
 
