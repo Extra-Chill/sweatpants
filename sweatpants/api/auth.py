@@ -187,3 +187,34 @@ def require_scope(scope: str):
         return principal
 
     return _checker
+
+
+def run_scope(module_id: str) -> str:
+    """Return the module-scoped run capability string for ``module_id``."""
+    return f"run:{module_id}"
+
+
+def require_module_scope(*alternatives: str):
+    """FastAPI dependency factory for module-scoped routes.
+
+    Grants access when the principal holds ``run:<module_id>`` for the
+    ``{module_id}`` path parameter of the request, or any of the given
+    ``alternatives`` scopes. The master ``*`` scope always passes.
+    A ``run:<x>`` scope never grants access to a different module.
+    """
+
+    def _checker(
+        module_id: str,
+        principal: AuthPrincipal = Depends(get_auth_principal),
+    ) -> AuthPrincipal:
+        if principal.has_scope(run_scope(module_id)):
+            return principal
+        if any(principal.has_scope(scope) for scope in alternatives):
+            return principal
+        required = " or ".join((run_scope(module_id),) + alternatives)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"token missing required scope: {required}",
+        )
+
+    return _checker

@@ -11,10 +11,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, W
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from sweatpants.api.auth import get_auth_principal, require_scope
+from sweatpants.api.auth import get_auth_principal, require_module_scope, require_scope
 from sweatpants.api.scheduler import get_scheduler
 from sweatpants.config import get_settings
-from sweatpants.engine.module_loader import ModuleLoader
+from sweatpants.engine.module_loader import ModuleInput, ModuleLoader, ModuleManifest
 from sweatpants.engine.state import StateManager
 from sweatpants.proxy.client import proxied_request
 
@@ -32,6 +32,14 @@ class JobCreateRequest(BaseModel):
     inputs: dict[str, Any] = {}
     settings: dict[str, Any] = {}
     max_duration: Optional[str] = None
+
+
+class ModuleRunRequest(BaseModel):
+    """Request body for a synchronous module run."""
+
+    inputs: dict[str, Any] = {}
+    settings: dict[str, Any] = {}
+    max_duration: Optional[float] = None
 
 
 class ModuleInstallRequest(BaseModel):
@@ -94,7 +102,7 @@ async def list_modules() -> dict:
     return {"modules": modules}
 
 
-@router.get("/modules/{module_id}", dependencies=[Depends(require_scope("read"))])
+@router.get("/modules/{module_id}", dependencies=[Depends(require_module_scope("read"))])
 async def get_module(module_id: str) -> dict:
     """Get module details."""
     loader = ModuleLoader()
@@ -102,6 +110,58 @@ async def get_module(module_id: str) -> dict:
     if not module:
         raise HTTPException(status_code=404, detail="Module not found")
     return module
+
+
+@router.post("/modules/{module_id}/run", dependencies=[Depends(require_module_scope())])
+async def run_module(module_id: str, request: ModuleRunRequest):
+    """Run a module synchronously and return its results inline.
+
+    Requires ``run:<module_id>`` (or the master token). The job runs through
+    the normal scheduler; the request waits up to ``max_duration`` seconds
+    (capped server-side). A timeout stops the job and returns 504.
+    """
+    settings = get_settings()
+    cap = float(settings.sync_run_max_duration)
+    requested = request.max_duration
+    if requested is None:
+        requested = float(settings.sync_run_default_duration)
+    if requested <= 0:
+        raise HTTPException(status_code=400, detail="max_duration must be positive")
+    timeout = min(float(requested), cap)
+
+    scheduler = get_scheduler()
+    module_info = await scheduler.module_loader.get(module_id)
+    if not module_info:
+        raise HTTPException(status_code=404, detail="Module not found")
+
+    try:
+        manifest = ModuleManifest(
+            id=module_id,
+            name=module_info.get("name") or module_id,
+            version=module_info.get("version") or "0",
+            inputs=[ModuleInput(**i) for i in (module_info.get("inputs") or [])],
+        )
+        scheduler.module_loader.validate_inputs(manifest, request.inputs)
+        module_class = await scheduler.module_loader.load_class(module_id)
+        validator = getattr(module_class, "validate_inputs", None)
+        if callable(validator):
+            validator(request.inputs)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        outcome = await scheduler.run_job_sync(
+            module_id=module_id,
+            inputs=request.inputs,
+            settings=request.settings,
+            timeout=timeout,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    if outcome["status"] == "timeout":
+        return JSONResponse(status_code=504, content=outcome)
+    return outcome
 
 
 @router.post("/modules/install", dependencies=[Depends(require_scope("modules:admin"))])
